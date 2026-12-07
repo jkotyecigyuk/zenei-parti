@@ -1,0 +1,229 @@
+<!DOCTYPE html>
+<html lang="hu">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#111111">
+<title>Zenei parti</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #111; color: #fff;
+    font-family: system-ui, Arial, sans-serif; }
+  body { display: flex; align-items: center; justify-content: center;
+    text-align: center; padding: 16px; box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  .screen { width: 100%; max-width: 420px; }
+  h1 { font-size: 1.6rem; margin: 0 0 8px; }
+  p { color: #bbb; line-height: 1.4; }
+  button { font-size: 1.15rem; padding: 16px 26px; margin: 8px; border: 0;
+    border-radius: 14px; background: #f5a623; color: #111; font-weight: 700; }
+  button.second { background: #333; color: #fff; }
+  #video { width: 100%; border-radius: 16px; background: #000; }
+  #msg { min-height: 1.4em; color: #f5a623; }
+  /* A YouTube-lejátszó fölé egy fekete takaró kerül, hogy ne látszódjon a kép */
+  #playerBox { position: relative; width: 100%; max-width: 320px; height: 180px;
+    margin: 0 auto 16px; border-radius: 16px; overflow: hidden; background: #000; }
+  #playerBox iframe { position: absolute; inset: 0; width: 100%; height: 100%; }
+  #cover { position: absolute; inset: 0; background: #111; display: flex;
+    align-items: center; justify-content: center; font-size: 3rem; z-index: 5; }
+  #status { min-height: 1.4em; font-size: 1.1rem; }
+</style>
+</head>
+<body>
+
+<!-- 1. képernyő: kezdés -->
+<div class="screen" id="start">
+  <h1>🎵 Zenei parti</h1>
+  <p>Olvasd be a kártya QR-kódját, és megszólal a dal.</p>
+  <button id="startBtn">Kamera indítása</button>
+</div>
+
+<!-- 2. képernyő: QR-kód beolvasása -->
+<div class="screen" id="scan" hidden>
+  <video id="video" playsinline muted></video>
+  <p id="msg">Tartsd a QR-kódot a kamera elé.</p>
+</div>
+
+<!-- 3. képernyő: szól a zene -->
+<div class="screen" id="play" hidden>
+  <div id="playerBox">
+    <div id="yt"></div>
+    <div id="cover">🎵</div>
+  </div>
+  <p id="status">Betöltés…</p>
+  <button id="toggleBtn">⏸ Szünet</button>
+  <button id="nextBtn" class="second">📷 Következő kártya</button>
+</div>
+
+<canvas id="canvas" hidden></canvas>
+
+<!-- QR-olvasó könyvtár (tartalék, ha a böngésző saját olvasója nem működik) -->
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jsQR/1.4.0/jsQR.min.js"></script>
+
+<script>
+  const ID_RE = /^[\w-]{11}$/;   // a QR-kódban lévő YouTube videóazonosító formátuma
+
+  const video = document.getElementById('video');
+  const canvas = document.getElementById('canvas');
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  const msg = document.getElementById('msg');
+  const statusEl = document.getElementById('status');
+  const toggleBtn = document.getElementById('toggleBtn');
+
+  let stream = null;
+  let scanning = false;
+  let player = null;
+  let apiReady = false;
+  let pendingId = null;
+  let currentId = null;
+  let wakeLock = null;
+
+  // Beépített QR-olvasó (Chrome Androidon van), ha nincs, a jsQR-t használjuk
+  const detector = ('BarcodeDetector' in window)
+    ? new BarcodeDetector({ formats: ['qr_code'] }) : null;
+
+  function show(id) {
+    for (const s of document.querySelectorAll('.screen')) s.hidden = (s.id !== id);
+  }
+
+  // A kijelző ne aludjon el játék közben
+  async function keepAwake() {
+    try { wakeLock = await navigator.wakeLock.request('screen'); } catch (e) {}
+  }
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible' && stream !== null) keepAwake();
+  });
+
+  // ---------- YouTube lejátszó ----------
+  const tag = document.createElement('script');
+  tag.src = 'https://www.youtube.com/iframe_api';
+  document.head.appendChild(tag);
+
+  window.onYouTubeIframeAPIReady = function () {
+    apiReady = true;
+    if (pendingId) playVideo(pendingId);
+  };
+
+  function playVideo(id) {
+    currentId = id;
+    show('play');
+    statusEl.textContent = 'Betöltés…';
+    if (!apiReady) { pendingId = id; return; }
+    pendingId = null;
+    if (!player) {
+      player = new YT.Player('yt', {
+        width: '320', height: '180', videoId: id,
+        playerVars: { autoplay: 1, controls: 0, playsinline: 1, rel: 0,
+                      disablekb: 1, fs: 0, modestbranding: 1 },
+        events: {
+          onReady: (e) => e.target.playVideo(),
+          onStateChange: onState,
+          onError: onError
+        }
+      });
+    } else {
+      player.loadVideoById(id);
+    }
+  }
+
+  function onState(e) {
+    if (e.data === YT.PlayerState.PLAYING) {
+      statusEl.textContent = 'Szól a zene…';
+      toggleBtn.textContent = '⏸ Szünet';
+    } else if (e.data === YT.PlayerState.PAUSED) {
+      statusEl.textContent = 'Szünet';
+      toggleBtn.textContent = '▶ Lejátszás';
+    } else if (e.data === YT.PlayerState.ENDED) {
+      statusEl.textContent = 'Vége a dalnak.';
+      toggleBtn.textContent = '▶ Újra';
+    }
+  }
+
+  function onError(e) {
+    if (e.data === 101 || e.data === 150) {
+      statusEl.textContent = 'Ezt a videót nem lehet beágyazva lejátszani (azonosító: '
+        + currentId + '). Cseréld le egy másik feltöltésre.';
+    } else {
+      statusEl.textContent = 'Lejátszási hiba (' + e.data + '), azonosító: ' + currentId;
+    }
+  }
+
+  toggleBtn.addEventListener('click', () => {
+    if (!player) return;
+    const st = player.getPlayerState();
+    if (st === YT.PlayerState.PLAYING) player.pauseVideo();
+    else if (st === YT.PlayerState.ENDED) { player.seekTo(0); player.playVideo(); }
+    else player.playVideo();
+  });
+
+  document.getElementById('nextBtn').addEventListener('click', () => {
+    if (player) player.stopVideo();
+    startScan();
+  });
+
+  // ---------- Kamera és QR-olvasás ----------
+  async function startScan() {
+    show('scan');
+    msg.textContent = 'Tartsd a QR-kódot a kamera elé.';
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: { ideal: 'environment' } }, audio: false
+      });
+    } catch (err) {
+      msg.textContent = 'Nem érem el a kamerát. Engedélyezd a böngészőben, majd frissítsd az oldalt.';
+      return;
+    }
+    video.srcObject = stream;
+    await video.play();
+    keepAwake();
+    scanning = true;
+    tick();
+  }
+
+  function stopCamera() {
+    scanning = false;
+    if (stream) stream.getTracks().forEach(t => t.stop());
+    stream = null;
+    video.srcObject = null;
+  }
+
+  async function decodeFrame() {
+    if (video.readyState < 2) return null;
+    if (detector) {
+      try {
+        const r = await detector.detect(video);
+        if (r.length) return r[0].rawValue;
+        return null;
+      } catch (e) { /* tovább a jsQR-ral */ }
+    }
+    if (window.jsQR) {
+      const scale = Math.min(1, 640 / video.videoWidth);
+      canvas.width = Math.round(video.videoWidth * scale);
+      canvas.height = Math.round(video.videoHeight * scale);
+      ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+      const img = ctx.getImageData(0, 0, canvas.width, canvas.height);
+      const code = jsQR(img.data, img.width, img.height);
+      return code ? code.data : null;
+    }
+    return null;
+  }
+
+  async function tick() {
+    if (!scanning) return;
+    let text = null;
+    try { text = await decodeFrame(); } catch (e) {}
+    if (text) {
+      if (ID_RE.test(text)) { onCode(text); return; }
+      msg.textContent = 'Ez nem a játék kártyája, próbáld újra.';
+    }
+    setTimeout(tick, 150);
+  }
+
+  function onCode(id) {
+    stopCamera();
+    playVideo(id);
+  }
+
+  document.getElementById('startBtn').addEventListener('click', startScan);
+</script>
+</body>
+</html>
