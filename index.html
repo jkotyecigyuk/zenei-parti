@@ -30,6 +30,9 @@
     background: var(--logo) center / contain no-repeat;
     -webkit-mask-image: radial-gradient(ellipse 52% 52% at 50% 50%, #000 80%, transparent 100%);
     mask-image: radial-gradient(ellipse 52% 52% at 50% 50%, #000 80%, transparent 100%); }
+  .sr { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden;
+    clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+  .logo { margin-bottom: 10px; }
   h1 { margin: 4px 0 6px; font-size: 2.3rem; line-height: 1.1; font-style: italic; font-weight: 900;
     letter-spacing: .01em; text-shadow: 0 0 18px rgba(47,183,255,.55), 0 0 36px rgba(255,63,180,.35); }
   p { color: #c3c3dd; line-height: 1.45; margin: 6px 0 14px; }
@@ -80,7 +83,7 @@
 <!-- 1. képernyő: kezdés -->
 <main class="screen" id="start">
   <div class="logo" role="img" aria-label="MusiChron logó"></div>
-  <h1>MusiChron</h1>
+  <h1 class="sr">MusiChron</h1>
   <p>Olvasd be a kártya QR-kódját, és megszólal a dal.</p>
   <button id="startBtn">Kamera indítása</button>
 </main>
